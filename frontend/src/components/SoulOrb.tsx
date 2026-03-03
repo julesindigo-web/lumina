@@ -55,6 +55,8 @@ export function SoulOrb({ soulType, activity, state, currentTask }: SoulOrbProps
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
       whileHover={{ scale: 1.02 }}
+      role="img"
+      aria-label={`${config.label} soul orb: ${state} state, activity level ${Math.round(activity * 100)}%, current task: ${currentTask || 'idle'}`}
     >
       {/* Orb */}
       <div className="relative mb-4">
@@ -64,6 +66,7 @@ export function SoulOrb({ soulType, activity, state, currentTask }: SoulOrbProps
             background: `radial-gradient(circle at 30% 30%, ${config.lightColor}, ${config.color})`,
             boxShadow: `0 0 30px ${config.color}, 0 0 60px ${config.color}`,
           }}
+          aria-hidden="true"
           animate={{
             scale: [1, 1 + activity * 0.1, 1],
             boxShadow: [
@@ -111,13 +114,19 @@ export function SoulOrb({ soulType, activity, state, currentTask }: SoulOrbProps
       </div>
 
       {/* Label */}
-      <h3 className={`text-lg font-bold mb-1 ${config.gradient}`}>{config.label}</h3>
+      <h3 className={`text-lg font-bold mb-1 ${config.gradient}`} id={`${soulType}-label`}>{config.label}</h3>
 
       {/* State */}
-      <div className={`text-sm font-mono mb-2 ${stateColors[state]}`}>{state}</div>
+      <div
+        className={`text-sm font-mono mb-2 ${stateColors[state]}`}
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {state}
+      </div>
 
       {/* Current Task */}
-      <p className="text-text-secondary text-xs text-center line-clamp-2">
+      <p className="text-text-secondary text-xs text-center line-clamp-2" aria-describedby={`${soulType}-label`}>
         {currentTask || 'Idle'}
       </p>
 

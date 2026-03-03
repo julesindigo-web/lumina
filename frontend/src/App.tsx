@@ -11,6 +11,7 @@ import { ActionLog } from './components/ActionLog'
 import { ConnectionStatus } from './components/ConnectionStatus'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/ToastContainer'
+import { SkipLink } from './components/AccessibilityUtils'
 import { useWebSocket } from './hooks/useWebSocket'
 import { useWebRTC } from './hooks/useWebRTC'
 import { useAudioAnalyzer } from './hooks/useAudioAnalyzer'
@@ -41,6 +42,8 @@ function App() {
   return (
     <ErrorBoundary>
       <div className="min-h-screen relative overflow-hidden">
+        {/* Skip link for keyboard navigation */}
+        <SkipLink />
         {/* Aurora Background */}
         <AuroraBackground activity={{
           presence: souls.presence.activity_level,
@@ -49,9 +52,9 @@ function App() {
         }} />
 
         {/* Main Content */}
-        <div className="relative z-10 container mx-auto px-4 py-4 md:py-8">
+        <main id="main-content" className="relative z-10 container mx-auto px-4 py-4 md:py-8">
         {/* Header */}
-        <header className="mb-4 md:mb-8">
+        <header className="mb-4 md:mb-8" role="banner">
           <GlassPanel className="text-center py-4 md:py-6">
             <h1 className="text-2xl md:text-4xl font-bold mb-1 md:mb-2 tracking-tight">
               <span className="text-gradient-presence">LUMINA</span>
@@ -111,11 +114,13 @@ function App() {
             <ConnectionStatus souls={souls} />
 
             <GlassPanel title="Soul Controls" className="sticky top-4">
-              <div className="space-y-3 md:space-y-4">
+              <div className="space-y-3 md:space-y-4" role="group" aria-label="Soul control buttons">
                 <button
                   onClick={startCamera}
                   disabled={!!cameraStream}
                   className="w-full py-3 md:py-4 px-3 md:px-4 rounded-xl bg-soul-presence/20 border border-soul-presence/50 text-soul-presence hover:bg-soul-presence/30 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-sm md:text-base min-h-[44px]"
+                  aria-label={cameraStream ? 'Camera is active' : 'Start camera feed'}
+                  aria-pressed={!!cameraStream}
                 >
                   {cameraStream ? 'Camera Active' : 'Start Camera'}
                 </button>
@@ -123,6 +128,7 @@ function App() {
                 <button
                   onClick={() => startScreenShare()}
                   className="w-full py-3 md:py-4 px-3 md:px-4 rounded-xl bg-soul-chronicle/20 border border-soul-chronicle/50 text-soul-chronicle hover:bg-soul-chronicle/30 transition-all text-sm md:text-base min-h-[44px]"
+                  aria-label="Share your screen"
                 >
                   Share Screen
                 </button>
@@ -130,6 +136,7 @@ function App() {
                 <button
                   onClick={() => {/* TODO: Send test message */}}
                   className="w-full py-3 md:py-4 px-3 md:px-4 rounded-xl bg-soul-conductor/20 border border-soul-conductor/50 text-soul-conductor hover:bg-soul-conductor/30 transition-all text-sm md:text-base min-h-[44px]"
+                  aria-label="Test voice command"
                 >
                   Test Voice
                 </button>
@@ -145,11 +152,11 @@ function App() {
             }))} />
 
             <GlassPanel title="Session Info" className="hidden md:block">
-              <div className="text-xs md:text-sm space-y-2">
+              <div className="text-xs md:text-sm space-y-2" role="region" aria-label="Session information">
                 <p>
                   <span className="text-text-muted">Session ID:</span>
                   <br />
-                  <span className="font-mono text-xs truncate block">{session.session_id}</span>
+                  <span className="font-mono text-xs truncate block" aria-label={`Session ID: ${session.session_id}`}>{session.session_id}</span>
                 </p>
                 <p>
                   <span className="text-text-muted">Created:</span>
@@ -159,17 +166,19 @@ function App() {
                 <p>
                   <span className="text-text-muted">Souls Connected:</span>
                   <br />
-                  <span className="text-lg font-bold text-soul-presence">{Object.values(session.souls).filter((soul) => soul.connected).length} / 3</span>
+                  <span className="text-lg font-bold text-soul-presence" aria-live="polite">
+                    {Object.values(session.souls).filter((soul) => soul.connected).length} / 3
+                  </span>
                 </p>
               </div>
             </GlassPanel>
           </div>
         </div>
-      </div>
-           {/* Global Toast Notifications */}
-           <ToastContainer />
-           </div>
-         </ErrorBoundary>
+      </main>
+            {/* Global Toast Notifications */}
+            <ToastContainer />
+            </div>
+          </ErrorBoundary>
   )
 }
 
