@@ -9,6 +9,8 @@ import { VoiceWaveform } from './components/VoiceWaveform'
 import { MessageLog } from './components/MessageLog'
 import { ActionLog } from './components/ActionLog'
 import { ConnectionStatus } from './components/ConnectionStatus'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { ToastContainer } from './components/ToastContainer'
 import { useWebSocket } from './hooks/useWebSocket'
 import { useWebRTC } from './hooks/useWebRTC'
 import { useAudioAnalyzer } from './hooks/useAudioAnalyzer'
@@ -37,16 +39,17 @@ function App() {
   }, [createSession, initializeSouls])
 
   return (
-    <div className="min-h-screen relative overflow-hidden">
-      {/* Aurora Background */}
-      <AuroraBackground activity={{
-        presence: souls.presence.activity_level,
-        chronicle: souls.chronicle.activity_level,
-        conductor: souls.conductor.activity_level,
-      }} />
+    <ErrorBoundary>
+      <div className="min-h-screen relative overflow-hidden">
+        {/* Aurora Background */}
+        <AuroraBackground activity={{
+          presence: souls.presence.activity_level,
+          chronicle: souls.chronicle.activity_level,
+          conductor: souls.conductor.activity_level,
+        }} />
 
-      {/* Main Content */}
-      <div className="relative z-10 container mx-auto px-4 py-4 md:py-8">
+        {/* Main Content */}
+        <div className="relative z-10 container mx-auto px-4 py-4 md:py-8">
         {/* Header */}
         <header className="mb-4 md:mb-8">
           <GlassPanel className="text-center py-4 md:py-6">
@@ -163,7 +166,10 @@ function App() {
           </div>
         </div>
       </div>
-    </div>
+           {/* Global Toast Notifications */}
+           <ToastContainer />
+           </div>
+         </ErrorBoundary>
   )
 }
 
