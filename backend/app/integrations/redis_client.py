@@ -9,7 +9,7 @@ Provides:
 
 import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 import redis.asyncio as redis
 from redis.asyncio import Redis

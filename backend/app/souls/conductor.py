@@ -5,8 +5,10 @@ Sees the screen through screenshot, understands UI, and performs actions.
 """
 
 import asyncio
+import json
 import logging
 import uuid
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from app.core.config import get_settings

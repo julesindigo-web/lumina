@@ -5,6 +5,7 @@ Tests for Redis client.
 import pytest
 import json
 from datetime import datetime
+from unittest.mock import patch, AsyncMock
 
 from app.integrations.redis_client import redis_client
 from app.models.session import SessionState, SoulActivity, SoulType, SoulState

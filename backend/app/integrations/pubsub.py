@@ -4,6 +4,7 @@ Cloud Pub/Sub client for inter-soul messaging.
 Provides asynchronous publish/subscribe for coordination between souls.
 """
 
+import asyncio
 import json
 import logging
 from typing import Any, Callable, Dict, List, Optional

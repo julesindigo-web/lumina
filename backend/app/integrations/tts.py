@@ -5,9 +5,10 @@ Provides emotional, natural-sounding voice for LUMINA.
 """
 
 import logging
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import aiohttp
+from google.cloud import texttospeech
 
 from app.core.config import get_settings
 from app.core.logging import get_logger

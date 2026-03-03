@@ -5,6 +5,7 @@ Creates text + images + audio + video from camera feed and context.
 """
 
 import asyncio
+import json
 import logging
 import uuid
 from typing import Any, Dict, Optional

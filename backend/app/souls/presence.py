@@ -8,6 +8,7 @@ Sees through camera, hears through microphone, speaks proactively without being 
 import asyncio
 import json
 import logging
+import uuid
 from typing import Any, AsyncIterator, Dict, Optional
 
 from app.core.config import get_settings

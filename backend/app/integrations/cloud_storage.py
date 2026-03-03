@@ -8,7 +8,7 @@ import logging
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from google.cloud import storage
 from google.cloud.storage import Blob, Bucket

@@ -4,6 +4,15 @@ export default {
   darkMode: 'class',
   theme: {
     extend: {
+      // Responsive breakpoints following UI Mathematics §9
+      screens: {
+        'xs': '320px',   // Small phones
+        'sm': '640px',   // Large phones, small tablets
+        'md': '768px',   // Tablets
+        'lg': '1024px',  // Small desktops
+        'xl': '1280px',  // Standard desktops
+        'xxl': '1536px', // Large desktops, ultrawide
+      },
       colors: {
         // Soul colors (OKLCH format for perceptual uniformity)
         'soul-presence': {
