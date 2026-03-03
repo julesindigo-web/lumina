@@ -1,0 +1,50 @@
+# Terraform ignore file - excludes files from Terraform state calculation
+
+# Git files
+.git/
+.gitignore
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local Terraform files
+.terraform/
+terraform.tfstate
+terraform.tfstate.backup
+terraform.tfstate.*
+crash.log
+
+# Environment-specific files
+*.tfvars
+terraform.tfvars
+!terraform.tfvars.example
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
+*.log
+
+# Test files
+test/
+tests/
+
+# Documentation (not needed for Terraform operations)
+*.md
+!README.md
+!DEPLOYMENT.md
+
+# CI/CD
+.github/
+
+# Other
+node_modules/
+venv/
+.env
+.env.local

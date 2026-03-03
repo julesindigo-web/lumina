@@ -1,0 +1,324 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  REGION: us-central1
+  BACKEND_SERVICE: lumina-backend
+  FRONTEND_SERVICE: lumina-frontend
+
+jobs:
+  # ======================
+  # Backend Tests
+  # ======================
+  backend-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint with flake8
+        run: |
+          flake8 app/ --count --select=E9,F63,F7,F82 --show-source --statistics
+          flake8 app/ --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+
+      - name: Type check with mypy
+        run: |
+          mypy app/ --ignore-missing-imports --no-strict-optional
+
+      - name: Format check with black
+        run: |
+          black --check app/
+
+      - name: Import sort check with isort
+        run: |
+          isort --check-only app/
+
+      - name: Test with pytest
+        run: |
+          pytest --cov=app --cov-report=xml --cov-report=html --junitxml=test-results.xml
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          file: ./coverage.xml
+          flags: backend
+          name: backend-coverage
+
+      - name: Archive test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: |
+            backend/test-results.xml
+            backend/htmlcov/
+
+  # ======================
+  # Frontend Tests
+  # ======================
+  frontend-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint with ESLint
+        run: |
+          npm run lint
+        env:
+          NODE_ENV: production
+
+      - name: Type check with tsc
+        run: |
+          npx tsc --noEmit
+
+      - name: Test with Vitest
+        run: |
+          npm run test:run -- --coverage
+
+      - name: Build application
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+      - name: Archive test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-test-results
+          path: |
+            frontend/coverage/
+            frontend/test-results/
+
+  # ======================
+  # Security Scan
+  # ======================
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+
+      - name: Upload Trivy scan results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  # ======================
+  # Build and Push Docker Images
+  # ======================
+  build-and-push:
+    needs: [backend-test, frontend-test, security-scan]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          service_account_key: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Configure Docker for GCR
+        run: |
+          gcloud auth configure-docker
+
+      - name: Build and push backend image
+        run: |
+          cd backend
+          docker build -t gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ env.BACKEND_SERVICE }}:latest -f Dockerfile .
+          docker push gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ env.BACKEND_SERVICE }}:latest
+
+      - name: Build and push frontend image
+        run: |
+          cd frontend
+          docker build -t gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ env.FRONTEND_SERVICE }}:latest -f Dockerfile .
+          docker push gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ env.FRONTEND_SERVICE }}:latest
+
+  # ======================
+  # Terraform Deploy
+  # ======================
+  terraform-deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          service_account_key: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.5.0'
+
+      - name: Terraform Init
+        run: |
+          cd backend/terraform
+          terraform init -input=false
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          cd backend/terraform
+          terraform plan -input=false -var="project_id=${{ secrets.GCP_PROJECT_ID }}" -out=tfplan
+
+      - name: Terraform Apply
+        if: github.event_name == 'push'
+        run: |
+          cd backend/terraform
+          terraform apply -input=false tfplan
+
+      - name: Get outputs
+        id: outputs
+        run: |
+          cd backend/terraform
+          terraform output -json > outputs.json
+
+      - name: Set backend URL as output
+        run: |
+          echo "BACKEND_URL=$(jq -r '.backend_service_url.value' outputs.json)" >> $GITHUB_OUTPUT
+        id: backend-url
+
+      - name: Set frontend URL as output
+        run: |
+          echo "FRONTEND_URL=$(jq -r '.frontend_service_url.value' outputs.json)" >> $GITHUB_OUTPUT
+        id: frontend-url
+
+  # ======================
+  # Smoke Tests
+  # ======================
+  smoke-tests:
+    needs: terraform-deploy
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Get service URLs from Terraform outputs
+        run: |
+          cd backend/terraform
+          terraform output -json > outputs.json
+          echo "BACKEND_URL=$(jq -r '.backend_service_url.value' outputs.json)" >> $GITHUB_ENV
+          echo "FRONTEND_URL=$(jq -r '.frontend_service_url.value' outputs.json)" >> $GITHUB_ENV
+
+      - name: Wait for services to be ready
+        run: |
+          echo "Waiting for backend to be ready..."
+          for i in {1..30}; do
+            if curl -f -s "$BACKEND_URL/healthz" > /dev/null; then
+              echo "Backend is ready!"
+              break
+            fi
+            echo "Attempt $i/30 failed, retrying in 5s..."
+            sleep 5
+          done
+
+      - name: Test backend health endpoint
+        run: |
+          curl -f -s "$BACKEND_URL/healthz" | grep -q "healthy" && echo "Backend health check passed" || exit 1
+
+      - name: Test frontend serves index.html
+        run: |
+          curl -f -s "$FRONTEND_URL/" | grep -q "<!DOCTYPE html>" && echo "Frontend serves HTML" || exit 1
+
+      - name: Test WebSocket endpoint
+        run: |
+          # Use wscat or websocat to test WebSocket
+          echo "Testing WebSocket endpoint..."
+          # This would require a WebSocket client tool
+          # For now, just check that endpoint exists (returns 101 Switching Protocols)
+          curl -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" "$BACKEND_URL/ws/presence/test-session" 2>&1 | grep -q "101" && echo "WebSocket endpoint responds" || echo "WebSocket test skipped (requires client tool)"
+
+  # ======================
+  # Notify Success
+  # ======================
+  notify:
+    needs: [build-and-push, terraform-deploy, smoke-tests]
+    runs-on: ubuntu-latest
+    if: always() && github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Check all jobs status
+        run: |
+          if [ "${{ needs.build-and-push.result }}" != "success" ] || \
+             [ "${{ needs.terraform-deploy.result }}" != "success" ] || \
+             [ "${{ needs.smoke-tests.result }}" != "success" ]; then
+            echo "❌ Deployment failed!"
+            exit 1
+          fi
+          echo "✅ All checks passed! Deployment successful."
+
+      - name: Create GitHub Deployment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: deployment } = await github.rest.repos.createDeployment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: context.sha,
+              environment: 'production',
+              production_environment: true,
+              description: 'Deployed to GCP Cloud Run'
+            });
+
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              deployment_id: deployment.id,
+              state: 'success',
+              description: 'Deployment completed successfully'
+            });

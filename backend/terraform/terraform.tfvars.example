@@ -1,0 +1,51 @@
+# GCP Configuration
+project_id     = "your-gcp-project-id"
+region         = "us-central1"
+zone           = "us-central1-a"
+environment    = "dev"
+
+# Service Names
+backend_service_name  = "lumina-backend"
+frontend_service_name = "lumina-frontend"
+
+# Redis Configuration
+redis_instance_name = "lumina-redis"
+redis_tier          = "BASIC"  # BASIC, STANDARD_HA, ENTERPRISE
+redis_memory_size_gb = 1
+
+# Firestore
+firestore_database_name = "(default)"
+
+# Pub/Sub Topics (customize as needed)
+pubsub_topics = [
+  "presence-events",
+  "chronicle-outputs",
+  "conductor-actions",
+  "user-messages"
+]
+
+# Storage
+storage_bucket_name = "lumina-assets-YYYY"  # Replace YYYY with random suffix or leave empty for auto-generation
+
+# API Keys (store in Secret Manager instead of tfvars for production)
+# For development, you can set these directly or use environment variables
+# gemini_api_key      = "your-gemini-api-key"
+# elevenlabs_api_key  = "your-elevenlabs-api-key"
+
+# Cloud Run Configuration
+max_websocket_connections = 100
+min_instances            = 1
+max_instances            = 10
+cpu_throttle_threshold   = 80
+memory_limit_mb          = 2048
+concurrency              = 80
+session_ttl_seconds      = 3600
+
+# Security
+enable_https = true
+allowed_cors_origins = [
+  "*"  # Restrict this in production to your actual frontend domain
+]
+
+# Monitoring
+enable_monitoring = true
