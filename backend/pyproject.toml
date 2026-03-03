@@ -78,6 +78,9 @@ dev = [
 requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
+[project.scripts]
+lumina-mock-server = "backend.scripts.mock_server:main"
+
 [tool.black]
 line-length = 88
 target-version = ['py312']
