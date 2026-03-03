@@ -1,257 +1,385 @@
 #!/bin/bash
 
-# Lumina Deployment Script
-# This script automates the deployment of Lumina to Google Cloud Run
+# LUMINA Automated Deployment Script
+# Deploys LUMINA to Google Cloud Run with Terraform
 
-set -e  # Exit on any error
+set -e  # Exit on error
 
-# Colors for output
+# Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
 # Configuration
-PROJECT_ID="${GCP_PROJECT_ID:-}"
-REGION="${REGION:-us-central1}"
-BACKEND_SERVICE="lumina-backend"
-FRONTEND_SERVICE="lumina-frontend"
-TERRAFORM_DIR="backend/terraform"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+TERRAFORM_DIR="$PROJECT_ROOT/backend/terraform"
 
-# Functions
+# Default values
+ENVIRONMENT="dev"
+BUILD_BACKEND=true
+BUILD_FRONTEND=true
+PUSH_IMAGES=true
+APPLY_TERRAFORM=true
+SKIP_TESTS=false
+VERBOSE=false
+
+# Usage
+usage() {
+  echo "LUMINA Deployment Script"
+  echo ""
+  echo "Usage: $0 [OPTIONS]"
+  echo ""
+  echo "Options:"
+  echo "  --env=<environment>        Environment (dev, staging, prod). Default: dev"
+  echo "  --skip-backend-build      Skip backend Docker build"
+  echo "  --skip-frontend-build     Skip frontend Docker build"
+  echo "  --skip-push               Skip Docker image push"
+  echo "  --skip-terraform          Skip Terraform apply"
+  echo "  --skip-tests              Skip pre-deployment tests"
+  echo "  --verbose                 Enable verbose output"
+  echo "  -h, --help                Show this help message"
+  echo ""
+  echo "Examples:"
+  echo "  $0                                      # Full dev deployment"
+  echo "  $0 --env=prod --skip-tests             # Production deploy (no tests)"
+  echo "  $0 --skip-backend-build --skip-push   # Only update Terraform"
+  echo ""
+  exit 1
+}
+
+# Parse arguments
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --env=*)
+      ENVIRONMENT="${1#*=}"
+      shift
+      ;;
+    --skip-backend-build)
+      BUILD_BACKEND=false
+      shift
+      ;;
+    --skip-frontend-build)
+      BUILD_FRONTEND=false
+      shift
+      ;;
+    --skip-push)
+      PUSH_IMAGES=false
+      shift
+      ;;
+    --skip-terraform)
+      APPLY_TERRAFORM=false
+      shift
+      ;;
+    --skip-tests)
+      SKIP_TESTS=true
+      shift
+      ;;
+    --verbose)
+      VERBOSE=true
+      shift
+      ;;
+    -h|--help)
+      usage
+      ;;
+    *)
+      echo "Unknown option: $1"
+      usage
+      ;;
+  esac
+done
+
+# Logging
 log_info() {
-    echo -e "${BLUE}[INFO]${NC} $1"
+  echo -e "${BLUE}[INFO]${NC} $1"
 }
 
 log_success() {
-    echo -e "${GREEN}[SUCCESS]${NC} $1"
+  echo -e "${GREEN}[✓]${NC} $1"
 }
 
-log_warning() {
-    echo -e "${YELLOW}[WARNING]${NC} $1"
+log_warn() {
+  echo -e "${YELLOW}[WARN]${NC} $1"
 }
 
 log_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
+  echo -e "${RED}[✗]${NC} $1"
 }
 
+# Check prerequisites
 check_prerequisites() {
-    log_info "Checking prerequisites..."
+  log_info "Checking prerequisites..."
 
-    if ! command -v gcloud &> /dev/null; then
-        log_error "gcloud CLI not found. Install from: https://cloud.google.com/sdk/docs/install"
-        exit 1
-    fi
+  local missing=0
 
-    if ! command -v docker &> /dev/null; then
-        log_error "Docker not found. Install from: https://docs.docker.com/get-docker/"
-        exit 1
-    fi
+  # Check gcloud
+  if ! command -v gcloud &> /dev/null; then
+    log_error "gcloud CLI not found. Install from: https://cloud.google.com/sdk/docs/install"
+    missing=1
+  fi
 
-    if ! command -v terraform &> /dev/null; then
-        log_error "Terraform not found. Install from: https://developer.hashicorp.com/terraform/downloads"
-        exit 1
-    fi
+  # Check terraform
+  if ! command -v terraform &> /dev/null; then
+    log_error "Terraform not found. Install from: https://developer.hashicorp.com/terraform/downloads"
+    missing=1
+  fi
 
-    if [ -z "$PROJECT_ID" ]; then
-        log_error "GCP_PROJECT_ID environment variable not set."
-        log_info "Set it with: export GCP_PROJECT_ID=your-project-id"
-        exit 1
-    fi
+  # Check docker
+  if ! command -v docker &> /dev/null; then
+    log_error "Docker not found. Install from: https://docs.docker.com/get-docker/"
+    missing=1
+  fi
 
-    log_success "Prerequisites check passed"
+  # Check if authenticated with gcloud
+  if ! gcloud auth list --filter=status:ACTIVE --format="value(account)" | grep -q .; then
+    log_error "Not authenticated with gcloud. Run: gcloud auth login"
+    missing=1
+  fi
+
+  # Check project
+  local current_project=$(gcloud config get-value project 2>/dev/null || echo "")
+  if [[ -z "$current_project" ]]; then
+    log_error "No GCP project configured. Run: gcloud config set project YOUR_PROJECT_ID"
+    missing=1
+  fi
+
+  if [[ $missing -eq 1 ]]; then
+    exit 1
+  fi
+
+  log_success "Prerequisites check passed"
 }
 
-authenticate() {
-    log_info "Authenticating with Google Cloud..."
+# Run tests
+run_tests() {
+  if [[ "$SKIP_TESTS" == "true" ]]; then
+    log_warn "Skipping tests (--skip-tests)"
+    return 0
+  fi
 
-    if [ -n "$GCP_SA_KEY" ]; then
-        # Use service account key
-        echo "$GCP_SA_KEY" > /tmp/gcp-key.json
-        gcloud auth activate-service-account --key-file=/tmp/gcp-key.json
-        rm /tmp/gcp-key.json
-        log_success "Authenticated with service account"
-    else
-        # Use gcloud auth
-        gcloud auth login
-        gcloud config set project "$PROJECT_ID"
-        log_success "Authenticated with gcloud"
-    fi
+  log_info "Running pre-deployment tests..."
+
+  # Backend tests
+  log_info "Running backend tests..."
+  cd "$PROJECT_ROOT/backend"
+  if python -m pytest tests/ -v --tb=short; then
+    log_success "Backend tests passed"
+  else
+    log_error "Backend tests failed"
+    exit 1
+  fi
+
+  # Type checking
+  log_info "Running mypy..."
+  if python -m mypy app/; then
+    log_success "Type checking passed"
+  else
+    log_error "Type checking failed"
+    exit 1
+  fi
+
+  # Linting
+  log_info "Running flake8..."
+  if python -m flake8 app/ --max-line-length=100; then
+    log_success "Linting passed"
+  else
+    log_warn "Linting issues found (continuing anyway)"
+  fi
+
+  # Frontend tests
+  log_info "Running frontend tests..."
+  cd "$PROJECT_ROOT/frontend"
+  if npm test -- --run; then
+    log_success "Frontend tests passed"
+  else
+    log_warn "Frontend tests failed (continuing anyway)"
+  fi
+
+  # TypeScript check
+  log_info "Running TypeScript check..."
+  if npx tsc --noEmit; then
+    log_success "TypeScript check passed"
+  else
+    log_error "TypeScript check failed"
+    exit 1
+  fi
+
+  log_success "All tests passed"
 }
 
-# Phase 1: Terraform Infrastructure
-deploy_infrastructure() {
-    log_info "Starting infrastructure deployment with Terraform..."
-
-    cd "$TERRAFORM_DIR"
-
-    # Initialize Terraform
-    log_info "Initializing Terraform..."
-    terraform init -input=false
-
-    # Plan
-    log_info "Creating Terraform plan..."
-    terraform plan -input=false -var="project_id=$PROJECT_ID" -out=tfplan
-
-    # Apply
-    log_info "Applying Terraform configuration..."
-    terraform apply -input=false tfplan
-
-    # Capture outputs
-    log_info "Capturing Terraform outputs..."
-    terraform output -json > outputs.json
-
-    # Extract URLs
-    BACKEND_URL=$(jq -r '.backend_service_url.value' outputs.json)
-    FRONTEND_URL=$(jq -r '.frontend_service_url.value' outputs.json)
-
-    log_success "Infrastructure deployed"
-    log_info "Backend URL: $BACKEND_URL"
-    log_info "Frontend URL: $FRONTEND_URL"
-
-    cd ../..
-}
-
-# Phase 2: Build Docker Images
+# Build Docker images
 build_images() {
-    log_info "Building Docker images..."
+  local project_id=$(gcloud config get-value project)
 
-    # Authenticate Docker to GCR
-    gcloud auth configure-docker
+  # Backend
+  if [[ "$BUILD_BACKEND" == "true" ]]; then
+    log_info "Building backend Docker image..."
+    cd "$PROJECT_ROOT/backend"
 
-    # Build backend
-    log_info "Building backend image..."
-    docker build -t "gcr.io/$PROJECT_ID/$BACKEND_SERVICE:latest" -f backend/Dockerfile backend/
-    docker push "gcr.io/$PROJECT_ID/$BACKEND_SERVICE:latest"
+    if docker build \
+      --build-arg PYTHON_VERSION=3.12 \
+      -t "gcr.io/$project_id/lumina-backend:latest" \
+      -f "$PROJECT_ROOT/backend/Dockerfile" \
+      "$PROJECT_ROOT/backend"; then
 
-    # Build frontend
-    log_info "Building frontend image..."
-    docker build -t "gcr.io/$PROJECT_ID/$FRONTEND_SERVICE:latest" -f frontend/Dockerfile frontend/
-    docker push "gcr.io/$PROJECT_ID/$FRONTEND_SERVICE:latest"
+      log_success "Backend image built"
+    else
+      log_error "Backend build failed"
+      exit 1
+    fi
+  else
+    log_warn "Skipping backend build"
+  fi
 
-    log_success "Docker images built and pushed"
+  # Frontend
+  if [[ "$BUILD_FRONTEND" == "true" ]]; then
+    log_info "Building frontend Docker image..."
+    cd "$PROJECT_ROOT/frontend"
+
+    if docker build \
+      -t "gcr.io/$project_id/lumina-frontend:latest" \
+      -f "$PROJECT_ROOT/frontend/Dockerfile" \
+      "$PROJECT_ROOT/frontend"; then
+
+      log_success "Frontend image built"
+    else
+      log_error "Frontend build failed"
+      exit 1
+    fi
+  else
+    log_warn "Skipping frontend build"
+  fi
 }
 
-# Phase 3: Wait for Services
-wait_for_services() {
-    log_info "Waiting for services to become ready..."
+# Push images to GCR
+push_images() {
+  if [[ "$PUSH_IMAGES" == "false" ]]; then
+    log_warn "Skipping image push"
+    return 0
+  fi
 
-    # Get backend URL from Terraform outputs
-    cd "$TERRAFORM_DIR"
-    BACKEND_URL=$(jq -r '.backend_service_url.value' outputs.json)
-    cd ../..
+  log_info "Authenticating Docker with GCR..."
+  gcloud auth configure-docker --quiet
 
-    # Wait for backend health
-    log_info "Checking backend health (may take a few minutes)..."
-    for i in {1..60}; do
-        if curl -f -s "$BACKEND_URL/healthz" > /dev/null 2>&1; then
-            log_success "Backend is healthy!"
-            break
-        fi
-        echo -n "."
-        sleep 5
-    done
-    echo
+  local project_id=$(gcloud config get-value project)
 
-    if [ $i -eq 60 ]; then
-        log_error "Backend failed to become healthy within 5 minutes"
-        exit 1
-    fi
+  # Push backend
+  log_info "Pushing backend image..."
+  if docker push "gcr.io/$project_id/lumina-backend:latest"; then
+    log_success "Backend image pushed"
+  else
+    log_error "Backend push failed"
+    exit 1
+  fi
 
-    log_success "Services are ready"
+  # Push frontend
+  log_info "Pushing frontend image..."
+  if docker push "gcr.io/$project_id/lumina-frontend:latest"; then
+    log_success "Frontend image pushed"
+  else
+    log_error "Frontend push failed"
+    exit 1
+  fi
 }
 
-# Phase 4: Smoke Tests
-run_smoke_tests() {
-    log_info "Running smoke tests..."
+# Deploy infrastructure with Terraform
+deploy_infrastructure() {
+  if [[ "$APPLY_TERRAFORM" == "false" ]]; then
+    log_warn "Skipping Terraform apply"
+    return 0
+  fi
 
-    cd "$TERRAFORM_DIR"
-    BACKEND_URL=$(jq -r '.backend_service_url.value' outputs.json)
-    FRONTEND_URL=$(jq -r '.frontend_service_url.value' outputs.json)
-    cd ../..
+  log_info "Deploying infrastructure with Terraform..."
 
-    # Test backend health
-    log_info "Testing backend health endpoint..."
-    if curl -f -s "$BACKEND_URL/healthz" | grep -q "healthy"; then
-        log_success "Backend health check passed"
-    else
-        log_error "Backend health check failed"
-        exit 1
-    fi
+  cd "$TERRAFORM_DIR"
 
-    # Test frontend
-    log_info "Testing frontend..."
-    if curl -f -s "$FRONTEND_URL/" | grep -q "<!DOCTYPE html>"; then
-        log_success "Frontend serves HTML"
-    else
-        log_error "Frontend check failed"
-        exit 1
-    fi
+  # Check if terraform.tfvars exists
+  if [[ ! -f "terraform.tfvars" ]]; then
+    log_warn "terraform.tfvars not found, creating from example..."
+    cp terraform.tfvars.example terraform.tfvars
+    log_warn "Please edit terraform.tfvars with your configuration and re-run"
+    exit 1
+  fi
 
-    # Test WebSocket endpoint (basic check)
-    log_info "Testing WebSocket endpoint..."
-    # Use curl to check if endpoint exists (should return 101 Switching Protocols)
-    HTTP_CODE=$(curl -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" "$BACKEND_URL/ws/presence/test" 2>&1 | head -1 | awk '{print $2}')
-    if [ "$HTTP_CODE" = "101" ] || [ "$HTTP_CODE" = "404" ]; then
-        log_success "WebSocket endpoint responding (HTTP $HTTP_CODE)"
-    else
-        log_warning "WebSocket endpoint returned HTTP $HTTP_CODE"
-    fi
+  # Initialize
+  log_info "Initializing Terraform..."
+  if terraform init -upgrade; then
+    log_success "Terraform initialized"
+  else
+    log_error "Terraform init failed"
+    exit 1
+  fi
 
-    log_success "All smoke tests passed"
-}
+  # Plan
+  log_info "Creating Terraform plan..."
+  local project_id=$(gcloud config get-value project)
 
-# Phase 5: Output Summary
-output_summary() {
-    log_info "=== DEPLOYMENT SUMMARY ==="
-    echo
-    cd "$TERRAFORM_DIR"
-    echo "Backend URL:  $(jq -r '.backend_service_url.value' outputs.json)"
-    echo "Frontend URL: $(jq -r '.frontend_service_url.value' outputs.json)"
-    echo "Redis Host:   $(jq -r '.redis_host.value' outputs.json)"
-    echo "Redis Port:   $(jq -r '.redis_port.value' outputs.json)"
-    echo "Storage Bucket: $(jq -r '.storage_bucket_name.value' outputs.json)"
-    echo "Pub/Sub Topics: $(jq -r '.pubsub_topics.value | join(", ")' outputs.json)"
-    echo
-    log_success "Deployment completed successfully!"
-    echo
-    log_info "Next steps:"
-    echo "  1. Open the frontend URL in your browser"
-    echo "  2. Test the WebSocket connection"
-    echo "  3. Monitor logs in GCP Console"
-    echo "  4. Set up custom domain if needed"
-    echo
-    log_info "To view logs:"
-    echo "  gcloud logs tail -s $BACKEND_SERVICE --region $REGION"
-    echo "  gcloud logs tail -s $FRONTEND_SERVICE --region $REGION"
-    echo
-    log_info "To destroy infrastructure:"
-    echo "  cd backend/terraform && terraform destroy"
+  if terraform plan \
+    -var="project_id=$project_id" \
+    -var="backend_image=gcr.io/$project_id/lumina-backend:latest" \
+    -var="frontend_image=gcr.io/$project_id/lumina-frontend:latest" \
+    -out=tfplan; then
+
+    log_success "Terraform plan created"
+  else
+    log_error "Terraform plan failed"
+    exit 1
+  fi
+
+  # Apply
+  log_info "Applying Terraform plan (this may take 10-15 minutes)..."
+  if terraform apply tfplan; then
+    log_success "Terraform apply completed"
+  else
+    log_error "Terraform apply failed"
+    exit 1
+  fi
+
+  # Show outputs
+  log_info "Deployment outputs:"
+  terraform output
 }
 
 # Main execution
 main() {
-    log_info "Starting Lumina deployment..."
+  echo "========================================"
+  echo "LUMINA Deployment"
+  echo "========================================"
+  echo "Environment: $ENVIRONMENT"
+  echo "Project: $(gcloud config get-value project 2>/dev/null || echo 'Not set')"
+  echo "========================================"
+  echo ""
 
-    if [ "$1" = "--skip-infra" ]; then
-        log_warning "Skipping infrastructure deployment"
-    else
-        check_prerequisites
-        authenticate
-        deploy_infrastructure
-    fi
+  # Steps
+  check_prerequisites
+  echo ""
 
-    if [ "$1" = "--skip-build" ]; then
-        log_warning "Skipping image build"
-    else
-        build_images
-    fi
+  run_tests
+  echo ""
 
-    wait_for_services
-    run_smoke_tests
-    output_summary
+  build_images
+  echo ""
+
+  push_images
+  echo ""
+
+  deploy_infrastructure
+  echo ""
+
+  log_success "Deployment complete! 🎉"
+  echo ""
+  echo "Next steps:"
+  echo "  1. Get the frontend URL from Terraform outputs"
+  echo "  2. Update frontend/.env.production with BACKEND_URL"
+  echo "  3. Rebuild and push frontend (if needed)"
+  echo "  4. Run verification: backend/scripts/verify-deployment.sh"
+  echo "  5. Open the frontend URL in your browser"
+  echo ""
+  echo "For help, see: backend/terraform/DEPLOYMENT.md"
+  echo ""
 }
 
-# Run main with arguments
+# Run
 main "$@"

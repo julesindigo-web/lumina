@@ -16,31 +16,86 @@ variable "zone" {
 }
 
 variable "environment" {
-  description = "Environment name (dev, staging, prod)"
+  description = "Environment (dev, staging, prod)"
   type        = string
   default     = "dev"
 }
 
-variable "backend_service_name" {
-  description = "Name for the Cloud Run backend service"
+variable "service_name" {
+  description = "Base name for all services"
   type        = string
-  default     = "lumina-backend"
+  default     = "lumina"
 }
 
-variable "frontend_service_name" {
-  description = "Name for the Cloud Run frontend service"
+# Backend Cloud Run configuration
+variable "backend_image" {
+  description = "Docker image for backend service"
   type        = string
-  default     = "lumina-frontend"
 }
 
-variable "redis_instance_name" {
-  description = "Name for the Redis instance"
-  type        = string
-  default     = "lumina-redis"
+variable "backend_cpu" {
+  description = "CPU count for backend Cloud Run service"
+  type        = number
+  default     = 1
 }
 
+variable "backend_memory" {
+  description = "Memory for backend Cloud Run service (MiB)"
+  type        = string
+  default     = "512Mi"
+}
+
+variable "backend_min_instances" {
+  description = "Minimum number of backend instances"
+  type        = number
+  default     = 0
+}
+
+variable "backend_max_instances" {
+  description = "Maximum number of backend instances"
+  type        = number
+  default     = 10
+}
+
+variable "backend_timeout" {
+  description = "Backend request timeout (seconds)"
+  type        = number
+  default     = 300
+}
+
+# Frontend Cloud Run configuration
+variable "frontend_image" {
+  description = "Docker image for frontend service"
+  type        = string
+}
+
+variable "frontend_cpu" {
+  description = "CPU count for frontend Cloud Run service"
+  type        = number
+  default     = 1
+}
+
+variable "frontend_memory" {
+  description = "Memory for frontend Cloud Run service (MiB)"
+  type        = string
+  default     = "256Mi"
+}
+
+variable "frontend_min_instances" {
+  description = "Minimum number of frontend instances"
+  type        = number
+  default     = 1
+}
+
+variable "frontend_max_instances" {
+  description = "Maximum number of frontend instances"
+  type        = number
+  default     = 10
+}
+
+# Redis (Memorystore) configuration
 variable "redis_tier" {
-  description = "Redis tier (BASIC, STANDARD_HA, etc.)"
+  description = "Redis tier (BASIC, STANDARD_HA)"
   type        = string
   default     = "BASIC"
 }
@@ -51,96 +106,115 @@ variable "redis_memory_size_gb" {
   default     = 1
 }
 
-variable "firestore_database_name" {
-  description = "Firestore database name"
+variable "redis_redis_version" {
+  description = "Redis version"
   type        = string
-  default     = "(default)"
+  default     = "REDIS_7_0"
 }
 
+# Firestore configuration
+variable "firestore_type" {
+  description = "Firestore database type (NATIVE or DATABASE)"
+  type        = string
+  default     = "NATIVE"
+}
+
+variable "firestore_location" {
+  description = "Firestore location"
+  type        = string
+  default     = "nam5"
+}
+
+# Pub/Sub configuration
 variable "pubsub_topics" {
   description = "List of Pub/Sub topics to create"
   type        = list(string)
   default = [
     "presence-events",
-    "chronicle-outputs",
+    "chronicle-events",
     "conductor-actions",
-    "user-messages"
+    "session-updates"
   ]
 }
 
+variable "pubsub_subscriptions" {
+  description = "Map of topic to subscription names"
+  type        = map(list(string))
+  default = {
+    "presence-events"    = ["presence-subscription"],
+    "chronicle-events"   = ["chronicle-subscription"],
+    "conductor-actions"  = ["conductor-subscription"],
+    "session-updates"    = ["session-updates-subscription"]
+  }
+}
+
+# Cloud Storage configuration
 variable "storage_bucket_name" {
-  description = "Name for the Cloud Storage bucket"
+  description = "Name of the Cloud Storage bucket for generated assets"
+  type        = string
+}
+
+variable "storage_location" {
+  description = "Storage bucket location"
+  type        = string
+  default     = "US"
+}
+
+variable "storage_storage_class" {
+  description = "Storage class for bucket"
+  type        = string
+  default     = "STANDARD"
+}
+
+# Service Accounts
+variable "backend_service_account_name" {
+  description = "Backend service account name"
+  type        = string
+  default     = "lumina-backend-sa"
+}
+
+variable "frontend_service_account_name" {
+  description = "Frontend service account name"
+  type        = string
+  default     = "lumina-frontend-sa"
+}
+
+# API Keys and Secrets (optional, for external services)
+variable "gemini_api_key" {
+  description = "Gemini API key (optional - can use service account)"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "elevenlabs_api_key" {
+  description = "ElevenLabs API key"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+# Monitoring and alerting
+variable "alert_email" {
+  description = "Email address for alerts"
   type        = string
 }
 
 variable "enable_monitoring" {
-  description = "Enable Cloud Monitoring and logging"
+  description = "Enable Cloud Monitoring alerts"
   type        = bool
   default     = true
 }
 
-variable "allowed_cors_origins" {
+# CORS configuration
+variable "allowed_origins" {
   description = "List of allowed CORS origins"
   type        = list(string)
   default     = ["*"]
 }
 
-variable "gemini_api_key" {
-  description = "Gemini API key (stored in Secret Manager)"
-  type        = string
-  sensitive   = true
-}
-
-variable "elevenlabs_api_key" {
-  description = "ElevenLabs API key (stored in Secret Manager)"
-  type        = string
-  sensitive   = true
-}
-
-variable "max_websocket_connections" {
-  description = "Maximum concurrent WebSocket connections per instance"
+variable "cors_max_age" {
+  description = "CORS max age in seconds"
   type        = number
-  default     = 100
-}
-
-variable "min_instances" {
-  description = "Minimum number of Cloud Run instances"
-  type        = number
-  default     = 1
-}
-
-variable "max_instances" {
-  description = "Maximum number of Cloud Run instances"
-  type        = number
-  default     = 10
-}
-
-variable "cpu_throttle_threshold" {
-  description = "CPU throttle threshold percentage"
-  type        = number
-  default     = 80
-}
-
-variable "memory_limit_mb" {
-  description = "Memory limit for Cloud Run instances in MB"
-  type        = number
-  default     = 2048
-}
-
-variable "concurrency" {
-  description = "Concurrency per Cloud Run instance"
-  type        = number
-  default     = 80
-}
-
-variable "session_ttl_seconds" {
-  description = "Redis session TTL in seconds"
-  type        = number
-  default     = 3600
-}
-
-variable "enable_https" {
-  description = "Enable HTTPS only traffic"
-  type        = bool
-  default     = true
+  default     = 86400
 }

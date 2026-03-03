@@ -1,0 +1,95 @@
+diff --git a/backend/terraform/outputs.tf b/backend/terraform/outputs.tf
+index cadc1c3..871b97e 100644
+--- a/backend/terraform/outputs.tf
++++ b/backend/terraform/outputs.tf
+@@ -18,34 +18,29 @@ output "frontend_service_url" {
+   value       = google_cloud_run_service.frontend.status[0].url
+ }
+ 
+-output "backend_service_name" {
+-  description = "Backend service name"
+-  value       = google_cloud_run_service.backend.name
++output "backend_service_account_email" {
++  description = "Backend service account email"
++  value       = google_service_account.backend.email
+ }
+ 
+-output "frontend_service_name" {
+-  description = "Frontend service name"
+-  value       = google_cloud_run_service.frontend.name
++output "frontend_service_account_email" {
++  description = "Frontend service account email"
++  value       = google_service_account.frontend.email
+ }
+ 
+ output "redis_host" {
+   description = "Redis instance host"
+-  value       = google_redis_instance.lumina_redis.host
++  value       = google_redis_instance.cache.host
+ }
+ 
+ output "redis_port" {
+   description = "Redis instance port"
+-  value       = google_redis_instance.lumina_redis.port
+-}
+-
+-output "redis_connection_name" {
+-  description = "Redis connection name for VPC connector"
+-  value       = google_redis_instance.lumina_redis.connection_info[0].redis_connection_name
++  value       = google_redis_instance.cache.port
+ }
+ 
+ output "storage_bucket_name" {
+   description = "Cloud Storage bucket for assets"
+-  value       = google_storage_bucket.lumina_assets.name
++  value       = google_storage_bucket.assets.name
+ }
+ 
+ output "pubsub_topics" {
+@@ -53,34 +48,22 @@ output "pubsub_topics" {
+   value       = { for k, v in google_pubsub_topic.topics : k => v.name }
+ }
+ 
+-output "backend_service_account_email" {
+-  description = "Backend service account email"
+-  value       = google_service_account.backend_sa.email
+-}
+-
+-output "frontend_service_account_email" {
+-  description = "Frontend service account email"
+-  value       = google_service_account.frontend_sa.email
+-}
+-
+-output "secret_manager_gemini_key" {
+-  description = "Secret Manager secret for Gemini API key"
+-  value       = google_secret_manager_secret.gemini_api_key.secret_id
+-  sensitive   = true
++output "firestore_location" {
++  description = "Firestore database location"
++  value       = google_firestore_database.database.location
+ }
+ 
+-output "secret_manager_elevenlabs_key" {
+-  description = "Secret Manager secret for ElevenLabs API key"
+-  value       = google_secret_manager_secret.elevenlabs_api_key.secret_id
+-  sensitive   = true
++output "suffix" {
++  description = "Random suffix for resource names"
++  value       = random_id.suffix.hex
+ }
+ 
+-output "firestore_database_name" {
+-  description = "Firestore database name"
+-  value       = google_firestore_database.lumina_db.name
++output "backend_revision_name" {
++  description = "Backend Cloud Run revision name"
++  value       = google_cloud_run_service.backend.status[0].latest_created_revision_name
+ }
+ 
+-output "monitoring_enabled" {
+-  description = "Whether monitoring is enabled"
+-  value       = var.enable_monitoring
++output "frontend_revision_name" {
++  description = "Frontend Cloud Run revision name"
++  value       = google_cloud_run_service.frontend.status[0].latest_created_revision_name
+ }

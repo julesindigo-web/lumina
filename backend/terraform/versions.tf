@@ -14,19 +14,23 @@ terraform {
       source  = "hashicorp/tls"
       version = "~> 4.0"
     }
-    cloudflare = {
-      source  = "cloudflare/cloudflare"
-      version = "~> 4.0"
-    }
   }
 }
 
-# Configure the Google Cloud provider
 provider "google" {
   project = var.project_id
   region  = var.region
   zone    = var.zone
 }
 
-# Random provider for generating secure secrets
-provider "random" {}
+# Random suffix for globally unique resource names
+resource "random_id" "suffix" {
+  byte_length = 4
+  prefix      = ""
+}
+
+# Generate service account keys for local development (optional)
+resource "tls_private_key" "service_account_key" {
+  algorithm = "RSA"
+  rsa_bits  = 4096
+}

@@ -1,50 +1,94 @@
-# Terraform ignore file - excludes files from Terraform state calculation
+# Terraform ignore file
+# Exclude files that should not be uploaded to Terraform Cloud or state
 
-# Git files
-.git/
-.gitignore
+# Local .terraform directory
+.terraform/
+.terraform.lock.hcl
 
-# IDE files
+# IDE and editor files
 .vscode/
 .idea/
 *.swp
 *.swo
-
-# Local Terraform files
-.terraform/
-terraform.tfstate
-terraform.tfstate.backup
-terraform.tfstate.*
-crash.log
-
-# Environment-specific files
-*.tfvars
-terraform.tfvars
-!terraform.tfvars.example
-
-# OS files
+*~
 .DS_Store
-Thumbs.db
+
+# Git files
+.git/
+.gitignore
+.gitmodules
+
+# Python cache and virtual environments
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+.python-version
+
+# Node.js cache
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
+
+# Test and coverage
+.coverage
+.pytest_cache/
+htmlcov/
+.tox/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+logs/
 
 # Temporary files
-*.tmp
-*.temp
-*.log
+tmp/
+temp/
+.tmp/
 
-# Test files
-test/
-tests/
+# Docker
+Dockerfile*
+docker-compose*
+.dockerignore
 
-# Documentation (not needed for Terraform operations)
-*.md
+# Documentation (keep README but exclude others)
+docs/
 !README.md
 !DEPLOYMENT.md
 
 # CI/CD
 .github/
+.gitlab-ci.yml
+.circleci/
 
-# Other
-node_modules/
-venv/
-.env
-.env.local
+# Project specific
+../app/
+../tests/
+../scripts/
+../pyproject.toml
+../requirements.txt
+../Dockerfile
+../.env.example
+
+# Backup and old versions
+*.bak
+*.backup
+*.old
+.archived/
+
+# OS generated files
+Thumbs.db
+Desktop.ini

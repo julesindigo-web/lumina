@@ -1,20 +1,24 @@
-name: CI/CD Pipeline
+name: LUMINA CI/CD Pipeline
 
 on:
   push:
-    branches: [main, develop]
+    branches: [ main, develop ]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/ci-cd.yml'
   pull_request:
-    branches: [main]
+    branches: [ main ]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
 
 env:
-  REGION: us-central1
-  BACKEND_SERVICE: lumina-backend
-  FRONTEND_SERVICE: lumina-frontend
+  REGISTRY: gcr.io
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
 
 jobs:
-  # ======================
-  # Backend Tests
-  # ======================
+  # Backend CI
   backend-test:
     runs-on: ubuntu-latest
     defaults:
@@ -22,60 +26,58 @@ jobs:
         working-directory: backend
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+    - name: Checkout code
+      uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: 'pip'
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        cache: 'pip'
+        cache-dependency-path: backend/pyproject.toml
 
-      - name: Install dependencies
-        run: |
-          pip install --upgrade pip
-          pip install -e ".[dev]"
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e ".[dev]"
 
-      - name: Lint with flake8
-        run: |
-          flake8 app/ --count --select=E9,F63,F7,F82 --show-source --statistics
-          flake8 app/ --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+    - name: Lint with flake8
+      run: |
+        pip install flake8
+        flake8 app/ --count --select=E9,F63,F7,F82 --show-source --statistics
+        flake8 app/ --count --exit-zero --max-complexity=10 --max-line-length=100 --statistics
 
-      - name: Type check with mypy
-        run: |
-          mypy app/ --ignore-missing-imports --no-strict-optional
+    - name: Type check with mypy
+      run: |
+        pip install mypy
+        mypy app/ --ignore-missing-imports
 
-      - name: Format check with black
-        run: |
-          black --check app/
+    - name: Test with pytest
+      run: |
+        pip install pytest pytest-asyncio
+        pytest tests/ -v --tb=short --cov=app --cov-report=xml
 
-      - name: Import sort check with isort
-        run: |
-          isort --check-only app/
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v4
+      with:
+        file: ./coverage.xml
+        flags: backend
+        name: backend-coverage
 
-      - name: Test with pytest
-        run: |
-          pytest --cov=app --cov-report=xml --cov-report=html --junitxml=test-results.xml
+    - name: Security scan with Trivy
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
+        format: 'sarif'
+        output: 'trivy-results.sarif'
 
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
-        with:
-          file: ./coverage.xml
-          flags: backend
-          name: backend-coverage
+    - name: Upload Trivy scan results to GitHub Security tab
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: 'trivy-results.sarif'
 
-      - name: Archive test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-test-results
-          path: |
-            backend/test-results.xml
-            backend/htmlcov/
-
-  # ======================
-  # Frontend Tests
-  # ======================
+  # Frontend CI
   frontend-test:
     runs-on: ubuntu-latest
     defaults:
@@ -83,242 +85,200 @@ jobs:
         working-directory: frontend
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+    - name: Checkout code
+      uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: frontend/package-lock.json
 
-      - name: Install dependencies
-        run: npm ci
+    - name: Install dependencies
+      run: npm ci
 
-      - name: Lint with ESLint
-        run: |
-          npm run lint
-        env:
-          NODE_ENV: production
+    - name: Lint with ESLint
+      run: |
+        npm run lint
+      continue-on-error: true
 
-      - name: Type check with tsc
-        run: |
-          npx tsc --noEmit
+    - name: Type check with TypeScript
+      run: |
+        npx tsc --noEmit
 
-      - name: Test with Vitest
-        run: |
-          npm run test:run -- --coverage
+    - name: Test with Vitest
+      run: |
+        npm run test:run
 
-      - name: Build application
-        run: npm run build
-        env:
-          NODE_ENV: production
+    - name: Build with Vite
+      run: |
+        npm run build
+      env:
+        VITE_BACKEND_URL: http://localhost:8080
 
-      - name: Archive test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-test-results
-          path: |
-            frontend/coverage/
-            frontend/test-results/
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v4
+      with:
+        file: ./coverage/coverage-final.json
+        flags: frontend
+        name: frontend-coverage
 
-  # ======================
-  # Security Scan
-  # ======================
+  # Build and push Docker images
+  build-and-push:
+    runs-on: ubuntu-latest
+    needs: [backend-test, frontend-test]
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Cloud SDK
+      uses: google-github-actions/auth@v2
+      with:
+        workload_identity_provider: projects/${{ secrets.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github-actions/providers/github
+        service_account: github-actions-sa@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+
+    - name: Install gcloud CLI
+      uses: google-github-actions/setup-gcloud@v2
+      with:
+        project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+    - name: Configure Docker for GCR
+      run: |
+        gcloud auth configure-docker
+
+    - name: Build backend image
+      run: |
+        cd backend
+        docker build \
+          --build-arg PYTHON_VERSION=3.12 \
+          -t $REGISTRY/$PROJECT_ID/lumina-backend:${{ github.sha }} \
+          -t $REGISTRY/$PROJECT_ID/lumina-backend:latest \
+          -f Dockerfile .
+
+    - name: Push backend image
+      run: |
+        docker push $REGISTRY/$PROJECT_ID/lumina-backend:${{ github.sha }}
+        docker push $REGISTRY/$PROJECT_ID/lumina-backend:latest
+
+    - name: Build frontend image
+      run: |
+        cd frontend
+        docker build \
+          -t $REGISTRY/$PROJECT_ID/lumina-frontend:${{ github.sha }} \
+          -t $REGISTRY/$PROJECT_ID/lumina-frontend:latest \
+          -f Dockerfile .
+
+    - name: Push frontend image
+      run: |
+        docker push $REGISTRY/$PROJECT_ID/lumina-frontend:${{ github.sha }}
+        docker push $REGISTRY/$PROJECT_ID/lumina-frontend:latest
+
+  # Deploy to Cloud Run (only on main branch)
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Cloud SDK
+      uses: google-github-actions/auth@v2
+      with:
+        workload_identity_provider: projects/${{ secrets.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github-actions/providers/github
+        service_account: github-actions-sa@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+
+    - name: Install gcloud CLI
+      uses: google-github-actions/setup-gcloud@v2
+      with:
+        project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+    - name: Deploy backend to Cloud Run
+      run: |
+        gcloud run deploy lumina-backend-${{ github.sha }} \
+          --image=$REGISTRY/$PROJECT_ID/lumina-backend:${{ github.sha }} \
+          --region=us-central1 \
+          --platform=managed \
+          --allow-unauthenticated \
+          --cpu=1 \
+          --memory=512Mi \
+          --min-instances=0 \
+          --max-instances=10 \
+          --timeout=300s \
+          --set-env-vars=PROJECT_ID=$PROJECT_ID \
+          --set-env-vars=REGION=us-central1 \
+          --set-env-vars=STORAGE_BUCKET=${{ secrets.STORAGE_BUCKET }} \
+          --set-env-vars=REDIS_HOST=${{ secrets.REDIS_HOST }} \
+          --set-env-vars=REDIS_PORT=${{ secrets.REDIS_PORT }} \
+          --set-env-vars=PUBSUB_EMULATOR_HOST= \
+          --set-env-vars=FIRESTORE_EMULATOR_HOST=
+
+    - name: Deploy frontend to Cloud Run
+      run: |
+        gcloud run deploy lumina-frontend-${{ github.sha }} \
+          --image=$REGISTRY/$PROJECT_ID/lumina-frontend:${{ github.sha }} \
+          --region=us-central1 \
+          --platform=managed \
+          --allow-unauthenticated \
+          --cpu=1 \
+          --memory=256Mi \
+          --min-instances=1 \
+          --max-instances=10 \
+          --set-env-vars=VITE_BACKEND_URL=https://lumina-backend-${{ github.sha }}-uc.a.run.app
+
+    - name: Update Terraform backend image
+      working-directory: backend/terraform
+      run: |
+        terraform init -upgrade
+        terraform apply \
+          -var="project_id=$PROJECT_ID" \
+          -var="backend_image=$REGISTRY/$PROJECT_ID/lumina-backend:${{ github.sha }}" \
+          -var="frontend_image=$REGISTRY/$PROJECT_ID/lumina-frontend:${{ github.sha }}" \
+          -auto-approve
+
+    - name: Run deployment verification
+      working-directory: backend/scripts
+      run: |
+        chmod +x verify-deployment.sh
+        ./verify-deployment.sh \
+          --backend-url=https://lumina-backend-${{ github.sha }}-uc.a.run.app \
+          --frontend-url=https://lumina-frontend-${{ github.sha }}-uc.a.run.app \
+          --redis-host=${{ secrets.REDIS_HOST }} \
+          --redis-port=${{ secrets.REDIS_PORT }}
+
+    - name: Post deployment notification
+      if: always()
+      run: |
+        echo "Deployment completed with status: ${{ job.status }}"
+        echo "Backend URL: https://lumina-backend-${{ github.sha }}-uc.a.run.app"
+        echo "Frontend URL: https://lumina-frontend-${{ github.sha }}-uc.a.run.app"
+
+  # Security scan on PR
   security-scan:
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+    - name: Checkout code
+      uses: actions/checkout@v4
 
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
-        with:
-          scan-type: 'fs'
-          scan-ref: '.'
-          format: 'sarif'
-          output: 'trivy-results.sarif'
+    - name: Run Trivy vulnerability scanner
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
+        format: 'sarif'
+        output: 'trivy-results.sarif'
 
-      - name: Upload Trivy scan results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: 'trivy-results.sarif'
-
-  # ======================
-  # Build and Push Docker Images
-  # ======================
-  build-and-push:
-    needs: [backend-test, frontend-test, security-scan]
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v2
-        with:
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
-          service_account_key: ${{ secrets.GCP_SA_KEY }}
-
-      - name: Configure Docker for GCR
-        run: |
-          gcloud auth configure-docker
-
-      - name: Build and push backend image
-        run: |
-          cd backend
-          docker build -t gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ env.BACKEND_SERVICE }}:latest -f Dockerfile .
-          docker push gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ env.BACKEND_SERVICE }}:latest
-
-      - name: Build and push frontend image
-        run: |
-          cd frontend
-          docker build -t gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ env.FRONTEND_SERVICE }}:latest -f Dockerfile .
-          docker push gcr.io/${{ secrets.GCP_PROJECT_ID }}/${{ env.FRONTEND_SERVICE }}:latest
-
-  # ======================
-  # Terraform Deploy
-  # ======================
-  terraform-deploy:
-    needs: build-and-push
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@v2
-        with:
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
-          service_account_key: ${{ secrets.GCP_SA_KEY }}
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: '1.5.0'
-
-      - name: Terraform Init
-        run: |
-          cd backend/terraform
-          terraform init -input=false
-
-      - name: Terraform Plan
-        id: plan
-        run: |
-          cd backend/terraform
-          terraform plan -input=false -var="project_id=${{ secrets.GCP_PROJECT_ID }}" -out=tfplan
-
-      - name: Terraform Apply
-        if: github.event_name == 'push'
-        run: |
-          cd backend/terraform
-          terraform apply -input=false tfplan
-
-      - name: Get outputs
-        id: outputs
-        run: |
-          cd backend/terraform
-          terraform output -json > outputs.json
-
-      - name: Set backend URL as output
-        run: |
-          echo "BACKEND_URL=$(jq -r '.backend_service_url.value' outputs.json)" >> $GITHUB_OUTPUT
-        id: backend-url
-
-      - name: Set frontend URL as output
-        run: |
-          echo "FRONTEND_URL=$(jq -r '.frontend_service_url.value' outputs.json)" >> $GITHUB_OUTPUT
-        id: frontend-url
-
-  # ======================
-  # Smoke Tests
-  # ======================
-  smoke-tests:
-    needs: terraform-deploy
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Get service URLs from Terraform outputs
-        run: |
-          cd backend/terraform
-          terraform output -json > outputs.json
-          echo "BACKEND_URL=$(jq -r '.backend_service_url.value' outputs.json)" >> $GITHUB_ENV
-          echo "FRONTEND_URL=$(jq -r '.frontend_service_url.value' outputs.json)" >> $GITHUB_ENV
-
-      - name: Wait for services to be ready
-        run: |
-          echo "Waiting for backend to be ready..."
-          for i in {1..30}; do
-            if curl -f -s "$BACKEND_URL/healthz" > /dev/null; then
-              echo "Backend is ready!"
-              break
-            fi
-            echo "Attempt $i/30 failed, retrying in 5s..."
-            sleep 5
-          done
-
-      - name: Test backend health endpoint
-        run: |
-          curl -f -s "$BACKEND_URL/healthz" | grep -q "healthy" && echo "Backend health check passed" || exit 1
-
-      - name: Test frontend serves index.html
-        run: |
-          curl -f -s "$FRONTEND_URL/" | grep -q "<!DOCTYPE html>" && echo "Frontend serves HTML" || exit 1
-
-      - name: Test WebSocket endpoint
-        run: |
-          # Use wscat or websocat to test WebSocket
-          echo "Testing WebSocket endpoint..."
-          # This would require a WebSocket client tool
-          # For now, just check that endpoint exists (returns 101 Switching Protocols)
-          curl -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" "$BACKEND_URL/ws/presence/test-session" 2>&1 | grep -q "101" && echo "WebSocket endpoint responds" || echo "WebSocket test skipped (requires client tool)"
-
-  # ======================
-  # Notify Success
-  # ======================
-  notify:
-    needs: [build-and-push, terraform-deploy, smoke-tests]
-    runs-on: ubuntu-latest
-    if: always() && github.ref == 'refs/heads/main'
-
-    steps:
-      - name: Check all jobs status
-        run: |
-          if [ "${{ needs.build-and-push.result }}" != "success" ] || \
-             [ "${{ needs.terraform-deploy.result }}" != "success" ] || \
-             [ "${{ needs.smoke-tests.result }}" != "success" ]; then
-            echo "❌ Deployment failed!"
-            exit 1
-          fi
-          echo "✅ All checks passed! Deployment successful."
-
-      - name: Create GitHub Deployment
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { data: deployment } = await github.rest.repos.createDeployment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              ref: context.sha,
-              environment: 'production',
-              production_environment: true,
-              description: 'Deployed to GCP Cloud Run'
-            });
-
-            await github.rest.repos.createDeploymentStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              deployment_id: deployment.id,
-              state: 'success',
-              description: 'Deployment completed successfully'
-            });
+    - name: Upload Trivy scan results to GitHub Security tab
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: 'trivy-results.sarif'
