@@ -4,6 +4,7 @@ export interface WebSocketMessage {
   timestamp: string
   session_id: string
   source_soul?: 'presence' | 'chronicle' | 'conductor'
+  message_id?: string
 }
 
 export class WebSocketService {
@@ -14,6 +15,9 @@ export class WebSocketService {
   private reconnectAttempts = 0
   private maxReconnectAttempts = 5
   private reconnectDelay = 1000
+  private messageTimestamps: Map<string, number> = new Map()
+  private latencySamples: number[] = []
+  private readonly maxLatencySamples = 100
 
   constructor(baseUrl: string, sessionId: string) {
     this.url = baseUrl
@@ -68,13 +72,16 @@ export class WebSocketService {
 
   send(soulType: 'presence' | 'chronicle' | 'conductor', data: any): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
+      const messageId = `${soulType}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
       const message: WebSocketMessage = {
         type: data.type || 'message',
         payload: data,
         timestamp: new Date().toISOString(),
         session_id: this.sessionId,
         source_soul: soulType,
+        message_id: messageId,
       }
+      this.recordMessageSent(messageId)
       this.ws.send(JSON.stringify(message))
     } else {
       console.error('WebSocket not connected')
@@ -114,6 +121,42 @@ export class WebSocketService {
 
   isConnected(): boolean {
     return this.ws?.readyState === WebSocket.OPEN
+  }
+
+  // Performance monitoring
+  recordMessageSent(messageId: string): void {
+    this.messageTimestamps.set(messageId, Date.now())
+  }
+
+  recordMessageReceived(messageId: string): void {
+    const sentTime = this.messageTimestamps.get(messageId)
+    if (sentTime) {
+      const latency = Date.now() - sentTime
+      this.latencySamples.push(latency)
+      if (this.latencySamples.length > this.maxLatencySamples) {
+        this.latencySamples.shift()
+      }
+      this.messageTimestamps.delete(messageId)
+    }
+  }
+
+  getLatencyStats(): { avg: number; p95: number; max: number } | null {
+    if (this.latencySamples.length === 0) return null
+    const sorted = [...this.latencySamples].sort((a, b) => a - b)
+    const avg = sorted.reduce((a, b) => a + b, 0) / sorted.length
+    const p95Index = Math.floor(sorted.length * 0.95)
+    const p95 = sorted[p95Index]
+    const max = sorted[sorted.length - 1]
+    return { avg, p95, max }
+  }
+
+  getConnectionQuality(): 'excellent' | 'good' | 'fair' | 'poor' | 'unknown' {
+    const stats = this.getLatencyStats()
+    if (!stats) return 'unknown'
+    if (stats.p95 < 100) return 'excellent'
+    if (stats.p95 < 250) return 'good'
+    if (stats.p95 < 500) return 'fair'
+    return 'poor'
   }
 }
 
